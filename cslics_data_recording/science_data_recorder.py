@@ -25,6 +25,7 @@ class Options:
     __broker_port: int = 1883
     __config_path: Path
     __output_path: Path
+    __pad_indices: int = 0
 
     def __init__(self):
         parser = ArgumentParser(SOFTWARE_TAG, description='CSLICS client handling science mode data recording')
@@ -32,6 +33,7 @@ class Options:
         parser.add_argument('-p', '--broker-port', default=self.__broker_port, type=int, help='Port for the MQTT broker host')
         parser.add_argument('-c', '--config', required=True, metavar='/path/to/config.conf', help='Path to configuration file containing camera IDs to record data for')
         parser.add_argument('-o', '--output-directory', required=True, metavar='/path/to/output/', help='Directory to store the science mode data')
+        parser.add_argument('--pad-indices', default=self.__pad_indices, type=int, help='Number of zeros to append to the start of index output')
 
         args = parser.parse_args()
 
@@ -39,6 +41,7 @@ class Options:
         self.__broker_port = args.broker_port
         self.__config_path = Path(args.config)
         self.__output_path = Path(args.output_directory)
+        self.__pad_indices = args.pad_indices
 
     @property
     def broker_host(self) -> str:
@@ -55,6 +58,10 @@ class Options:
     @property
     def config_path(self) -> Path:
         return self.__config_path
+    
+    @property
+    def pad_indices(self) -> int:
+        return self.__pad_indices
 
 
 class CSLICSDataRecorder:
@@ -138,6 +145,12 @@ class CSLICSDataRecorder:
             self.client.subscribe(topic_boxes, qos=2)
             self.client.message_callback_add(topic_boxes, lambda client, user_data, message: self.on_message_boxes(uuid, message))
 
+    def render_image_index(self, value: int) -> str:
+        if self.options.pad_indices <= 0:
+            return f'{value}'
+
+        return f'{value}'.rjust(self.options.pad_indices, '0')
+
     def on_message_image(self, uuid: str, message: MQTTMessage) -> None:
         timestamp: datetime = datetime.now().strftime(timestamp_format)
 
@@ -147,7 +160,7 @@ class CSLICSDataRecorder:
             self.logger.error('Unable to unpack image!')
             return
         
-        self.write_data_to_output_directory(uuid, data, f'{image_index}_fullres_{timestamp}.jpg')
+        self.write_data_to_output_directory(uuid, data, f'{self.render_image_index(image_index)}_fullres_{timestamp}.jpg')
 
     @staticmethod
     def serialise_boxes_message(message: comms.BoxesMessage) -> bytes:
@@ -165,7 +178,7 @@ class CSLICSDataRecorder:
 
         boxes: comms.BoxesMessage = comms.BoxesMessage.from_buffer(message.payload)        
         
-        self.write_data_to_output_directory(uuid, CSLICSDataRecorder.serialise_boxes_message(boxes), f'{boxes.image_index}_boxes_{timestamp}.json')
+        self.write_data_to_output_directory(uuid, CSLICSDataRecorder.serialise_boxes_message(boxes), f'{self.render_image_index(boxes.image_index)}_boxes_{timestamp}.json')
 
     def write_data_to_output_directory(self, uuid: str, data: bytes, filename: str) -> None:
         directory: Path = self.options.output_path.joinpath(uuid)
