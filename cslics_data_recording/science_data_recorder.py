@@ -3,6 +3,7 @@
 # Author:   Alec Tutin
 # Date:     2024-10-09
 
+import struct
 import json, logging, threading, time
 from argparse import ArgumentParser
 from cslics_mqtt import comms
@@ -192,14 +193,14 @@ class CSLICSDataRecorder:
         while self.running:
             for uuid in self.camera_ids:
                 self.logger.info(f'Pinging camera: {uuid}...')
-                self.client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), True, retain=True)
+                self.client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), comms.pack_bool_message(True), retain=True)
             
             self.shutdown_event.wait(science_mode_ping_time)
 
         self.logger.info('Deactivating science mode and shutting down...')
         
         for uuid in self.camera_ids:
-            self.client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), False, retain=True)
+            self.client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), comms.pack_bool_message(False), retain=True)
 
         self.client.disconnect()
 
