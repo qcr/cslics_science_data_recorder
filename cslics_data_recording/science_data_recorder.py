@@ -138,12 +138,12 @@ class CSLICSDataRecorder:
             topic_image: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE_DATA)
             
             self.client.subscribe(topic_image, qos=2)
-            self.client.message_callback_add(topic_image, lambda client, user_data, message: self.on_message_image(uuid, message))
+            self.client.message_callback_add(topic_image, lambda client, user_data, message, camera_uuid=uuid: self.on_message_image(camera_uuid, message))
 
             topic_boxes: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_BOXES)
 
             self.client.subscribe(topic_boxes, qos=2)
-            self.client.message_callback_add(topic_boxes, lambda client, user_data, message: self.on_message_boxes(uuid, message))
+            self.client.message_callback_add(topic_boxes, lambda client, user_data, message, camera_uuid=uuid: self.on_message_boxes(camera_uuid, message))
 
     def render_image_index(self, value: int) -> str:
         if self.options.pad_indices <= 0:
