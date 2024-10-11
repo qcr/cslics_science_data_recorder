@@ -131,7 +131,6 @@ class CSLICSDataRecorder:
     def shutdown(self) -> None:
         self.running = False
         self.shutdown_event.set()
-        self.client.disconnect()
 
     def subscribe_to_camera_topics(self) -> None:
         for uuid in self.camera_ids:
@@ -197,8 +196,12 @@ class CSLICSDataRecorder:
             
             self.shutdown_event.wait(science_mode_ping_time)
 
+        self.logger.info('Deactivating science mode and shutting down...')
+        
         for uuid in self.camera_ids:
-            self.client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), False, retain=False)
+            self.client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), False, retain=True)
+
+        self.client.disconnect()
 
 def main() -> None:
     logging.basicConfig(level=logging.DEBUG)
