@@ -108,15 +108,16 @@ class CaptureHandler:
 
         return json.dumps(detections).encode('utf-8')
     
-    @staticmethod
-    def generate_counts(message: comms.BoxesMessage) -> List[int]:
-        counts: List[int] = []
+    def __generate_counts(self, label_count: int, message: comms.BoxesMessage) -> List[int]:
+        counts: List[int] = [0] * label_count
 
         for item in message.boxes:
             box: comms.Box = item
 
-            while box.label >= len(counts):
-                counts.append(0)
+            if box.label >= label_count:
+                self.__logger.warning('Box has label with an index beyond the known labels of the model!')
+                
+                continue
                 
             counts[box.label] += 1
 
@@ -154,9 +155,11 @@ class CaptureHandler:
         
         encoded: numpy.ndarray = numpy.frombuffer(self.__image, dtype=numpy.uint8)
         raw: numpy.ndarray = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+
+        label_count: int = len(self.__renderer.labels)
         
         self.__renderer.draw_boxes(raw, self.__boxes.boxes)
-        self.__renderer.draw_labels(raw, CaptureHandler.generate_counts(self.__boxes))
+        self.__renderer.draw_labels(raw, self.__generate_counts(label_count, self.__boxes))
         self.__renderer.draw_timestamp(raw, self.__timestamp)
 
         success, render_encoded = cv2.imencode('.jpg', raw)

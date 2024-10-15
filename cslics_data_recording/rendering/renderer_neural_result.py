@@ -30,15 +30,17 @@ class RendererNeuralResult:
         height, _, _ = mat.shape
 
         if len(self.labels) != len(counts):
-            self.logger.error(f'Number of counts ({len(counts)}) does not match model labels ({len(self.labels)})!')
-            return
+            self.logger.warning(f'Number of counts ({len(counts)}) does not match model labels ({len(self.labels)})!')
 
         for i in range(len(self.labels)):
             label: str = self.labels[i]
 
             origin: cv2.typing.Point = (10, height - 40 - i * (self.font_height + 5))
             colour: cv2.typing.Scalar = self.get_label_colour(i)
-            cv2.putText(mat, f'{label} - {counts[i]}', origin, self.font, self.font_scale, colour, self.font_thickness)
+
+            count: int = counts[i] if len(counts) > i else 0
+
+            cv2.putText(mat, f'{label} - {count}', origin, self.font, self.font_scale, colour, self.font_thickness)
     
     def draw_boxes(self, mat: ndarray, boxes: List[Box]) -> None:
         height, width, _ = mat.shape
