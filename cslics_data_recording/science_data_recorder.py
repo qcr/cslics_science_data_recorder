@@ -16,7 +16,7 @@ from ultralytics import YOLO
 from .rendering.renderer_neural_result import RendererNeuralResult
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
-SOFTWARE_VERSION: str = 'v0.0'
+SOFTWARE_VERSION: str = 'v1.0'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
@@ -116,7 +116,7 @@ class CaptureHandler:
 
             if box.label >= label_count:
                 self.__logger.warning('Box has label with an index beyond the known labels of the model!')
-                
+
                 continue
                 
             counts[box.label] += 1
