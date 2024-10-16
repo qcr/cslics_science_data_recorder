@@ -3,9 +3,10 @@
 # Author:   Alec Tutin
 # Date:     2024-10-09
 
-import cv2, json, logging, numpy, threading, time
+import logging, threading, time
 from argparse import ArgumentParser
 from cslics_mqtt import comms
+from cslics_utilities import CaptureHandler, RendererNeuralResult
 from datetime import datetime
 from logging import Logger
 from paho.mqtt.client import Client as MQTTClient, MQTTMessage
@@ -13,15 +14,12 @@ from paho.mqtt.enums import CallbackAPIVersion
 from pathlib import Path
 from typing import List, Optional
 from ultralytics import YOLO
-from .rendering.renderer_neural_result import RendererNeuralResult
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
 SOFTWARE_VERSION: str = 'v1.0'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
-folder_timestamp_format: str = '%Y-%m-%d'
-file_timestamp_format: str = '%Y-%m-%d_%H-%M-%S'
 
 class Options:
     __broker_host: str = 'localhost'
@@ -65,127 +63,6 @@ class Options:
     @property
     def config_path(self) -> Path:
         return self.__config_path
-    
-
-class CaptureHandler:
-    def __init__(self, uuid: str, options: Options, logger: Logger, *, 
-                 renderer: Optional[RendererNeuralResult] = None, 
-                 timestamp: Optional[datetime] = None, 
-                 image_index: Optional[int] = None, 
-                 image: Optional[bytes] = None, 
-                 boxes: Optional[comms.BoxesMessage] = None):
-        self.__logger: Logger = logger.getChild(uuid)
-        self.__options: Options = options
-
-        self.__renderer: Optional[RendererNeuralResult] = renderer
-
-        self.__uuid: str = uuid
-
-        self.__timestamp: Optional[datetime] = None
-        self.__image_index: Optional[int] = None
-
-        self.__image: Optional[bytes] = None
-        self.__boxes: Optional[comms.BoxesMessage] = None
-        
-        if image is not None:
-            self.set_image(timestamp, image_index, image)
-        
-        if boxes is not None:
-            self.set_boxes(timestamp, image_index, boxes)
-
-    @property
-    def can_render(self) -> bool:
-        return self.__renderer is not None and self.__timestamp is not None and self.__image is not None and self.__boxes is not None
-
-    @staticmethod
-    def serialise_boxes_message(message: comms.BoxesMessage) -> bytes:
-        detections: List[List[int | float]] = []
-
-        for i in message.boxes:
-            box: comms.Box = i
-
-            detections.append([box.label, box.min_x, box.min_y, box.max_x, box.max_y])
-
-        return json.dumps(detections).encode('utf-8')
-    
-    def __generate_counts(self, label_count: int, message: comms.BoxesMessage) -> List[int]:
-        counts: List[int] = [0] * label_count
-
-        for item in message.boxes:
-            box: comms.Box = item
-
-            if box.label >= label_count:
-                self.__logger.warning('Box has label with an index beyond the known labels of the model!')
-
-                continue
-                
-            counts[box.label] += 1
-
-        return counts
-
-    def __write_data_to_output_directory(self, data: bytes, filename: str, extension: str) -> None:
-        # The path should be /path/to/output/<UUID>/<year-month-day>/<hour>/<filename>.<extension>
-
-        date_string_folder: str = self.__timestamp.strftime(folder_timestamp_format)
-        date_string_file: str = self.__timestamp.strftime(file_timestamp_format)
-
-        directory: Path = self.__options.output_path.joinpath(self.__uuid, date_string_folder, f'{self.__timestamp.hour:02}')
-        directory.mkdir(parents = True, exist_ok = True)
-
-        path: Path = directory.joinpath(f'{date_string_file}_{filename}.{extension}')
-
-        self.__logger.info(f'Storing data to: {path}')
-        path.write_bytes(data)
-
-    def __update_metadata(self, timestamp: datetime, image_index: int) -> None:
-        if self.__image_index == image_index:
-            return
-        
-        assert timestamp is not None and image_index is not None
-
-        self.__image_index = image_index
-        self.__timestamp = timestamp
-
-        self.__image = None
-        self.__boxes = None
-
-    def __render_if_ready(self) -> None:
-        if not self.can_render:
-            return
-        
-        encoded: numpy.ndarray = numpy.frombuffer(self.__image, dtype=numpy.uint8)
-        raw: numpy.ndarray = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
-
-        label_count: int = len(self.__renderer.labels)
-        
-        self.__renderer.draw_boxes(raw, self.__boxes.boxes)
-        self.__renderer.draw_labels(raw, self.__generate_counts(label_count, self.__boxes))
-        self.__renderer.draw_timestamp(raw, self.__timestamp)
-
-        success, render_encoded = cv2.imencode('.jpg', raw)
-
-        if success:
-            self.__write_data_to_output_directory(render_encoded, 'rendered', 'jpg')    
-    
-    def set_renderer(self, renderer: RendererNeuralResult) -> None:
-        self.__renderer = renderer
-
-        self.__image_index = None
-        self.__timestamp = None
-        self.__image = None
-        self.__boxes = None   
-
-    def set_image(self, timestamp: datetime, image_index: int, image: bytes) -> None:
-        self.__update_metadata(timestamp, image_index)
-        self.__image = image
-        self.__write_data_to_output_directory(image, 'clean', 'jpg')
-        self.__render_if_ready()
-
-    def set_boxes(self, timestamp: datetime, image_index: int, boxes: comms.BoxesMessage) -> None:
-        self.__update_metadata(timestamp, image_index)
-        self.__boxes = boxes
-        self.__write_data_to_output_directory(CaptureHandler.serialise_boxes_message(boxes), 'boxes', 'json')
-        self.__render_if_ready()
 
 
 class CSLICSDataRecorder:
@@ -276,7 +153,7 @@ class CSLICSDataRecorder:
 
     def subscribe_to_camera_topics(self) -> None:
         for uuid in self.camera_ids:
-            capture_handler = CaptureHandler(uuid, self.options, self.logger)
+            capture_handler = CaptureHandler(uuid, self.options.output_path, self.logger)
 
             topic_model: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_MODEL)
 
@@ -335,6 +212,7 @@ class CSLICSDataRecorder:
             self.client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), comms.pack_bool_message(False), retain=True)
 
         self.client.disconnect()
+
 
 def main() -> None:
     logging.basicConfig(level=logging.DEBUG)
