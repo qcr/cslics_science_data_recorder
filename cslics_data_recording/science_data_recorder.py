@@ -16,7 +16,7 @@ from typing import List, Optional
 from ultralytics import YOLO
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
-SOFTWARE_VERSION: str = 'v1.0'
+SOFTWARE_VERSION: str = 'v1.1'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
