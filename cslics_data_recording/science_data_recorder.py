@@ -8,7 +8,6 @@ from argparse import ArgumentParser
 from cslics_mqtt import comms
 from cslics_utilities import RendererNeuralResult
 from cslics_utilities.capture_handler import CaptureHandler, CaptureResult, encode_boxes_message_as_json
-from cv2 import imencode
 from datetime import datetime
 from logging import Logger
 from paho.mqtt.client import Client as MQTTClient, MQTTMessage
@@ -18,7 +17,7 @@ from typing import List, Optional
 from ultralytics import YOLO
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
-SOFTWARE_VERSION: str = 'v1.2'
+SOFTWARE_VERSION: str = 'v1.3'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
@@ -211,21 +210,8 @@ class CSLICSDataRecorder:
         directory.mkdir(parents = True, exist_ok = True)
 
         self.__logger.info(f'Storing data to: {directory}/{date_string_file}_...')
-
-        success, clean_encoded = imencode('.jpg', capture_result.image_clean)
-
-        if success:
-            directory.joinpath(f'{date_string_file}_clean.jpg').write_bytes(clean_encoded)
-        else:
-            self.__logger.warning(f'Unable to encode "{date_string_file}_clean.jpg"!')
-
-        success, render_encoded = imencode('.jpg', capture_result.image_rendered)
-
-        if success:
-            directory.joinpath(f'{date_string_file}_rendered.jpg').write_bytes(render_encoded)
-        else:
-            self.__logger.warning(f'Unable to encode "{date_string_file}_rendered.jpg"!')
-
+        directory.joinpath(f'{date_string_file}_clean.jpg').write_bytes(capture_result.image_clean)
+        directory.joinpath(f'{date_string_file}_rendered.jpg').write_bytes(capture_result.image_rendered)
         directory.joinpath(f'{date_string_file}_boxes.json').write_text(encode_boxes_message_as_json(capture_result.boxes), encoding='utf-8')
 
     def shutdown(self) -> None:
