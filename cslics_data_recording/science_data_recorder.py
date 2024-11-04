@@ -17,7 +17,7 @@ from typing import List, Optional
 from ultralytics import YOLO
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
-SOFTWARE_VERSION: str = 'v1.3'
+SOFTWARE_VERSION: str = 'v1.4'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
@@ -158,30 +158,36 @@ class CSLICSDataRecorder:
             topic_model: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_MODEL)
 
             self.__client.subscribe(topic_model, qos=2)
-            self.__client.message_callback_add(topic_model, lambda client, user_data, message, capture_handler=capture_handler: self.__on_message_model(capture_handler, message))
+            self.__client.message_callback_add(topic_model, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_model(uuid, capture_handler, message))
 
             topic_image: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE_DATA)
             
             self.__client.subscribe(topic_image, qos=2)
-            self.__client.message_callback_add(topic_image, lambda client, user_data, message, capture_handler=capture_handler: self.__on_message_image(capture_handler, message))
+            self.__client.message_callback_add(topic_image, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_image(uuid, capture_handler, message))
 
             topic_boxes: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_BOXES)
 
             self.__client.subscribe(topic_boxes, qos=2)
-            self.__client.message_callback_add(topic_boxes, lambda client, user_data, message, capture_handler=capture_handler: self.__on_message_boxes(capture_handler, message))
+            self.__client.message_callback_add(topic_boxes, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_boxes(uuid, capture_handler, message))
 
-    def __on_message_model(self, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
+    def __on_message_model(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
         message: comms.ModelMessage = comms.ModelMessage.from_buffer(message.payload)
 
         renderer: Optional[RendererNeuralResult] = self.__neural_renderers.get(message.name)
 
         if renderer is None:
-            raise Exception(f'Unable to fetch renderer for unknown model: {message.name}')
+            self.__logger.error(f'{uuid}: Unable to fetch renderer for unknown model: {message.name}')
+
+            return
         
         capture_handler.set_renderer(renderer)
 
-    def __on_message_image(self, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
+    def __on_message_image(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
         timestamp: datetime = datetime.now()
+
+        if not capture_handler.has_renderer:
+            self.__logger.warning(f'{uuid}: Unable to record data unless renderer is set!')
+            return
 
         success, image_index, data = comms.try_parse_image_payload(message.payload)
 
@@ -191,8 +197,11 @@ class CSLICSDataRecorder:
         
         capture_handler.set_image(timestamp, image_index, data)
 
-    def __on_message_boxes(self, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
+    def __on_message_boxes(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
         timestamp: str = datetime.now()
+
+        if not capture_handler.has_renderer:
+            self.__logger.warning(f'{uuid}: Unable to record data unless renderer is set!')
 
         boxes: comms.BoxesMessage = comms.BoxesMessage.from_buffer(message.payload)
 
