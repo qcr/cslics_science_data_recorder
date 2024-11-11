@@ -7,7 +7,7 @@ import logging, threading, time
 from argparse import ArgumentParser
 from cslics_mqtt import comms
 from cslics_utilities import RendererNeuralResult
-from cslics_utilities.capture_handler import CaptureHandler, CaptureResult, encode_boxes_message_as_json
+from cslics_utilities.capture_handler import CaptureHandler, CaptureResult, encode_results_message_as_json
 from datetime import datetime
 from logging import Logger
 from paho.mqtt.client import Client as MQTTClient, MQTTMessage
@@ -17,7 +17,7 @@ from typing import List, Optional
 from ultralytics import YOLO
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
-SOFTWARE_VERSION: str = 'v1.4'
+SOFTWARE_VERSION: str = 'v1.5'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
@@ -160,15 +160,10 @@ class CSLICSDataRecorder:
             self.__client.subscribe(topic_model, qos=2)
             self.__client.message_callback_add(topic_model, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_model(uuid, capture_handler, message))
 
-            topic_image: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE_DATA)
-            
-            self.__client.subscribe(topic_image, qos=2)
-            self.__client.message_callback_add(topic_image, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_image(uuid, capture_handler, message))
+            topic_results: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_RESULTS)
 
-            topic_boxes: str = comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_BOXES)
-
-            self.__client.subscribe(topic_boxes, qos=2)
-            self.__client.message_callback_add(topic_boxes, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_boxes(uuid, capture_handler, message))
+            self.__client.subscribe(topic_results, qos=2)
+            self.__client.message_callback_add(topic_results, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_result(uuid, capture_handler, message))
 
     def __on_message_model(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
         message: comms.ModelMessage = comms.ModelMessage.from_buffer(message.payload)
@@ -182,46 +177,37 @@ class CSLICSDataRecorder:
         
         capture_handler.set_renderer(renderer)
 
-    def __on_message_image(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
+    def __on_message_result(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
         timestamp: datetime = datetime.now()
 
-        if not capture_handler.has_renderer:
-            self.__logger.warning(f'{uuid}: Unable to record data unless renderer is set!')
-            return
+        result: comms.ResultMessage = comms.ResultMessage.from_buffer(message.payload)
 
-        success, image_index, data = comms.try_parse_image_payload(message.payload)
+        output_directory: Path = self.__get_output_directory(timestamp, uuid)
+        date_string_file: str = timestamp.strftime(file_timestamp_format)
 
-        if not success:
-            self.__logger.error('Unable to unpack image!')
-            return
-        
-        capture_handler.set_image(timestamp, image_index, data)
-
-    def __on_message_boxes(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
-        timestamp: str = datetime.now()
+        self.__logger.info(f'Storing data to: {output_directory}/{date_string_file}_...')
+        output_directory.joinpath(f'{date_string_file}_clean.jpg').write_bytes(result.image)
+        output_directory.joinpath(f'{date_string_file}_boxes.json').write_text(encode_results_message_as_json(result), encoding='utf-8')
 
         if not capture_handler.has_renderer:
             self.__logger.warning(f'{uuid}: Unable to record data unless renderer is set!')
 
-        boxes: comms.BoxesMessage = comms.BoxesMessage.from_buffer(message.payload)
-
-        capture_handler.set_boxes(timestamp, boxes.image_index, boxes)
+        capture_handler.on_data(result, timestamp)
 
     def __on_capture_completed(self, uuid: str, capture_result: CaptureResult):
+        date_string_file: str = capture_result.timestamp.strftime(file_timestamp_format)
+        output_directory: Path = self.__get_output_directory(capture_result.timestamp, uuid)
+
+        output_directory.joinpath(f'{date_string_file}_rendered.jpg').write_bytes(capture_result.image_rendered)
+
+    def __get_output_directory(self, timestamp: datetime, uuid: str) -> Path:
         # The path should be /path/to/output/<UUID>/<year-month-day>/<hour>/<filename>.<extension>
-
-        timestamp: datetime = capture_result.timestamp
-
         date_string_folder: str = timestamp.strftime(folder_timestamp_format)
-        date_string_file: str = timestamp.strftime(file_timestamp_format)
 
         directory: Path = self.__options.output_path.joinpath(uuid, date_string_folder, f'{timestamp.hour:02}')
         directory.mkdir(parents = True, exist_ok = True)
 
-        self.__logger.info(f'Storing data to: {directory}/{date_string_file}_...')
-        directory.joinpath(f'{date_string_file}_clean.jpg').write_bytes(capture_result.image_clean)
-        directory.joinpath(f'{date_string_file}_rendered.jpg').write_bytes(capture_result.image_rendered)
-        directory.joinpath(f'{date_string_file}_boxes.json').write_text(encode_boxes_message_as_json(capture_result.boxes), encoding='utf-8')
+        return directory
 
     def shutdown(self) -> None:
         self.__running = False
