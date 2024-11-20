@@ -7,7 +7,7 @@ import logging, threading, time
 from argparse import ArgumentParser
 from cslics_mqtt import comms
 from cslics_utilities import RendererNeuralResult
-from cslics_utilities.capture_handler import CaptureHandler, CaptureResult, encode_results_message_as_json
+from cslics_utilities.capture_handler import CaptureHandler, CaptureResult, encode_boxes_as_json
 from datetime import datetime
 from logging import Logger
 from paho.mqtt.client import Client as MQTTClient, MQTTMessage
@@ -187,7 +187,7 @@ class CSLICSDataRecorder:
 
         self.__logger.info(f'Storing data to: {output_directory}/{date_string_file}_...')
         output_directory.joinpath(f'{date_string_file}_clean.jpg').write_bytes(result.image)
-        output_directory.joinpath(f'{date_string_file}_boxes.json').write_text(encode_results_message_as_json(result), encoding='utf-8')
+        output_directory.joinpath(f'{date_string_file}_boxes.json').write_text(encode_boxes_as_json(result.boxes), encoding='utf-8')
 
         if not capture_handler.has_renderer:
             self.__logger.warning(f'{uuid}: Unable to record data unless renderer is set!')
