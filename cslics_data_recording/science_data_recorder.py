@@ -17,7 +17,7 @@ from typing import List, Optional
 from ultralytics import YOLO
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
-SOFTWARE_VERSION: str = 'v1.5'
+SOFTWARE_VERSION: str = 'v1.6'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
@@ -75,7 +75,7 @@ class CSLICSDataRecorder:
         self.__options: Options = options
 
         self.__running: bool = True
-        self.__shutdown_event = threading.Event()
+        self.__interruption_event = threading.Event()
 
         self.__neural_renderers: dict[str, RendererNeuralResult] = self.__prepare_neural_renderers()
 
@@ -89,12 +89,8 @@ class CSLICSDataRecorder:
         except:
             raise Exception(f'Unable to create directory at path: {self.__options.output_path}')
         
-        self.__client = MQTTClient(CallbackAPIVersion.VERSION2, SOFTWARE_TAG)
-
-        connected: bool = self.__connect_to_mqtt()
-
-        if not connected:
-            raise Exception('Unable to establish connection to the MQTT broker!')
+        self.__client: MQTTClient
+        self.__broker_connected: bool = False
         
         self.__thread = threading.Thread(target=self.loop, name='science_mode_pinger')
         self.__thread.start()
@@ -132,9 +128,22 @@ class CSLICSDataRecorder:
             result.append(line)
             
         return result
+    
+    def __on_disconnect(self, client: MQTTClient, userdata, disconnect_flags, reason_code, properties) -> None:
+        if not self.__broker_connected or not self.__running:
+            return
+        
+        self.__logger.error('Lost connection to the MQTT broker!')
+        self.__client.loop_stop()
+        
+        self.__broker_connected = False
+        self.__interruption_event.set()
 
     def __connect_to_mqtt(self) -> bool:
         self.__logger.info(f'Connecting to MQTT broker at {self.__options.broker_host}:{self.__options.broker_port}')
+        
+        self.__client = MQTTClient(CallbackAPIVersion.VERSION2, SOFTWARE_TAG)
+        self.__client.on_disconnect = self.__on_disconnect
 
         connected: bool = False
         
@@ -143,9 +152,11 @@ class CSLICSDataRecorder:
                 self.__client.connect(self.__options.broker_host, self.__options.broker_port)
                 connected = True
             except:
-                time.sleep(1.0)
+                self.__interruption_event.wait(5.0)
+                self.__interruption_event.clear()
         
         if connected:
+            self.__logger.info(f'Connection successful!')
             self.__subscribe_to_camera_topics()
             self.__client.loop_start()
         
@@ -211,22 +222,31 @@ class CSLICSDataRecorder:
 
     def shutdown(self) -> None:
         self.__running = False
-        self.__shutdown_event.set()
+        self.__interruption_event.set()
 
     def loop(self) -> None:
         while self.__running:
+            if not self.__broker_connected:
+                self.__broker_connected = self.__connect_to_mqtt()
+                continue
+
             for uuid in self.__camera_ids:
                 self.__logger.info(f'Pinging camera: {uuid}...')
                 self.__client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), comms.pack_bool_message(True), retain=True)
             
-            self.__shutdown_event.wait(science_mode_ping_time)
+            self.__interruption_event.wait(science_mode_ping_time)
+            self.__interruption_event.clear()
 
-        self.__logger.info('Deactivating science mode and shutting down...')
         
-        for uuid in self.__camera_ids:
-            self.__client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), comms.pack_bool_message(False), retain=True)
+        if self.__broker_connected:
+            self.__logger.info('Deactivating science mode...')
+            
+            for uuid in self.__camera_ids:
+                self.__client.publish(comms.get_topic_for_camera(uuid, comms.TOPIC_POSTFIX_SCIENCE), comms.pack_bool_message(False), retain=True)
 
-        self.__client.disconnect()
+            self.__client.disconnect()
+        
+        self.__logger.info('Shutting down...')
 
 
 def main() -> None:
