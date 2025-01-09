@@ -3,7 +3,7 @@
 # Author:   Alec Tutin
 # Date:     2024-10-09
 
-import logging, threading, time
+import logging, threading
 from argparse import ArgumentParser
 from cslics_mqtt import comms
 from cslics_utilities import RendererNeuralResult
@@ -26,6 +26,8 @@ folder_timestamp_format: str = '%Y-%m-%d'
 file_timestamp_format: str = '%Y-%m-%d_%H-%M-%S'
 
 class Options:
+    """A class for handling parameters for the `CSLICSDataRecorder`."""
+
     __broker_host: str = 'localhost'
     __broker_port: int = 1883
     __config_path: Path
@@ -50,27 +52,43 @@ class Options:
 
     @property
     def broker_host(self) -> str:
+        """The URI for the MQTT broker host."""
         return self.__broker_host
     
     @property
     def broker_port(self) -> int:
+        """The port for the MQTT broker host."""
         return self.__broker_port
     
     @property
     def output_path(self) -> Path:
+        """The base path for the data recorder to save output to."""
         return self.__output_path
     
     @property
     def models_path(self) -> Path:
+        """The path containing all the models used by the CSLICS system."""
         return self.__models_path
     
     @property
     def config_path(self) -> Path:
+        """The path to the CSLICS Science Data Recorder configuration file."""
         return self.__config_path
 
 
 class CSLICSDataRecorder:
+    """The CSLICS Science Data Recorder.
+    
+    This class subscribes to CSLICS vision processors on the MQTT broker, sets them to science mode and records the results.
+    """
+
     def __init__(self, options: Options, logger: Logger):
+        """
+        Args:
+            options: The command line parameters for this program.
+            logger: The `Logger` to make a child from.
+        """
+
         self.__logger: Logger = logger.getChild(CSLICSDataRecorder.__name__)
         self.__options: Options = options
 
@@ -92,10 +110,16 @@ class CSLICSDataRecorder:
         self.__client: MQTTClient
         self.__broker_connected: bool = False
         
-        self.__thread = threading.Thread(target=self.loop, name='science_mode_pinger')
+        self.__thread = threading.Thread(target=self.__loop, name='science_mode_pinger')
         self.__thread.start()
 
     def __prepare_neural_renderers(self) -> dict[str, RendererNeuralResult]:
+        """Instantiate a `cslics_utilities.RendererNeuralResult` for each model in the `self.__options.models_path`.
+        
+        Returns:
+            A dictionary which maps each model name to the instantiated `cslics_utilities.RendererNeuralResult`.
+        """
+
         renderers: dict[str, RendererNeuralResult] = {}
 
         for model_file in self.__options.models_path.glob('*.pt'):
@@ -112,6 +136,12 @@ class CSLICSDataRecorder:
         return renderers
 
     def __read_camera_uuids_from_conf(self) -> List[str]:
+        """Parse the file at `self.__options.config_path` and return the targetted camera UUIDs in a list.
+
+        Returns:
+            The list of camera UUIDs.
+        """
+
         if not self.__options.config_path.exists():
             raise Exception(f'Unable to find configuration file at path: {self.__options.config_path}')
         
@@ -130,6 +160,11 @@ class CSLICSDataRecorder:
         return result
     
     def __on_disconnect(self, client: MQTTClient, userdata, disconnect_flags, reason_code, properties) -> None:
+        """The callback for disconnection of the MQTT client from the broker.
+
+        Notifies the main thread that this has occurred.
+        """
+
         if not self.__broker_connected or not self.__running:
             return
         
@@ -140,6 +175,12 @@ class CSLICSDataRecorder:
         self.__interruption_event.set()
 
     def __connect_to_mqtt(self) -> bool:
+        """Establish the connection with the MQTT broker.
+
+        Returns:
+            If the connection process was not cancelled before completing successfully.
+        """
+
         self.__logger.info(f'Connecting to MQTT broker at {self.__options.broker_host}:{self.__options.broker_port}')
         
         self.__client = MQTTClient(CallbackAPIVersion.VERSION2, SOFTWARE_TAG)
@@ -163,6 +204,8 @@ class CSLICSDataRecorder:
         return connected
 
     def __subscribe_to_camera_topics(self) -> None:
+        """Instantiate capture handlers and subscribe to the required topics for each targetted camera."""
+
         for uuid in self.__camera_ids:
             capture_handler = CaptureHandler(self.__logger, on_capture_completed=lambda capture_result, uuid=uuid: self.__on_capture_completed(uuid, capture_result))
 
@@ -177,6 +220,16 @@ class CSLICSDataRecorder:
             self.__client.message_callback_add(topic_results, lambda client, user_data, message, uuid=uuid, capture_handler=capture_handler: self.__on_message_result(uuid, capture_handler, message))
 
     def __on_message_model(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
+        """Message callback for a camera's model message.
+        
+        Determines the required `cslics_utilities.RendererNeuralResult` and updates the `capture_handler` to use it.
+
+        Args:
+            uuid: The UUID of the camera.
+            capture_handler: The `cslics_utilities.CaptureHandler` for the camera.
+            message: The message with a `comms.ModelMessage` payload.
+        """
+
         message: comms.ModelMessage = comms.ModelMessage.from_buffer(message.payload)
 
         renderer: Optional[RendererNeuralResult] = self.__neural_renderers.get(message.name)
@@ -189,6 +242,16 @@ class CSLICSDataRecorder:
         capture_handler.set_renderer(renderer)
 
     def __on_message_result(self, uuid: str, capture_handler: CaptureHandler, message: MQTTMessage) -> None:
+        """Message callback for a result message.
+
+        Decodes the message, stores some data directly to the output directory, and relays it to `capture_handler`.
+
+        Args:
+            uuid: The UUID of the camera.
+            capture_handler: The `cslics_utilities.CaptureHandler` for the camera.
+            message: The message with a `comms.ResultMessage` payload.
+        """
+
         timestamp: datetime = datetime.now()
 
         result: comms.ResultMessage = comms.ResultMessage.from_buffer(message.payload)
@@ -205,13 +268,30 @@ class CSLICSDataRecorder:
 
         capture_handler.on_data(result, timestamp)
 
-    def __on_capture_completed(self, uuid: str, capture_result: CaptureResult):
+    def __on_capture_completed(self, uuid: str, capture_result: CaptureResult) -> None:
+        """Callback for when the processing and rendering of a captured sample has been completed.
+        
+        Args:
+            uuid: The UUID of the camera.
+            capture_result: The completed `cslics_utilities.CaptureResult`.
+        """
+
         date_string_file: str = capture_result.timestamp.strftime(file_timestamp_format)
         output_directory: Path = self.__get_output_directory(capture_result.timestamp, uuid)
 
         output_directory.joinpath(f'{date_string_file}_rendered.jpg').write_bytes(capture_result.image_rendered)
 
     def __get_output_directory(self, timestamp: datetime, uuid: str) -> Path:
+        """Get the output directory for a capture.
+
+        Args:
+            timestamp: The time the capture result was received.
+            uuid: The UUID of the camera.
+
+        Returns:
+            The output directory.
+        """
+
         # The path should be /path/to/output/<UUID>/<year-month-day>/<hour>/<filename>.<extension>
         date_string_folder: str = timestamp.strftime(folder_timestamp_format)
 
@@ -221,10 +301,17 @@ class CSLICSDataRecorder:
         return directory
 
     def shutdown(self) -> None:
+        """Initiate the shutdown of the data recorder."""
+
         self.__running = False
         self.__interruption_event.set()
 
-    def loop(self) -> None:
+    def __loop(self) -> None:
+        """The loop for handling setting the cameras into science mode.
+        
+        Sends the message to deactivate science mode and terminates when the shutdown event is received.
+        """
+
         while self.__running:
             if not self.__broker_connected:
                 self.__broker_connected = self.__connect_to_mqtt()
@@ -250,6 +337,13 @@ class CSLICSDataRecorder:
 
 
 def main() -> None:
+    """The application main function.
+    
+    Sets up logging and starts the Science Data Recorder.
+
+    Awaits a kill signal from the console before shutting down the Science Data Recorder gracefully.
+    """
+
     logging.basicConfig()
     logger: Logger = logging.getLogger(SOFTWARE_NAME)
     logger.setLevel(logging.DEBUG)
