@@ -26,7 +26,7 @@
 # Author:   Alec Tutin
 # Date:     2024-10-09
 
-import logging, threading
+import logging, random, threading
 from argparse import ArgumentParser
 from cslics_mqtt import comms
 from cslics_utilities import RendererNeuralResult
@@ -41,7 +41,7 @@ from threading import Event, Thread
 from ultralytics import YOLO
 
 SOFTWARE_NAME: str = 'cslics_science_data_recorder'
-SOFTWARE_VERSION: str = 'v1.7'
+SOFTWARE_VERSION: str = 'v1.8'
 SOFTWARE_TAG: str = f'{SOFTWARE_NAME} {SOFTWARE_VERSION}'
 
 science_mode_ping_time: float = 60.0 * 15
@@ -423,7 +423,9 @@ class CSLICSDataRecorder:
 
         self.__logger.info(f'Connecting to MQTT broker at {self.__options.broker_host}:{self.__options.broker_port}')
         
-        self.__client = MQTTClient(CallbackAPIVersion.VERSION2, SOFTWARE_TAG)
+        client_id = SOFTWARE_NAME + '_' + ''.join(random.choice('0123456789ABCDEF') for i in range(16))
+
+        self.__client = MQTTClient(CallbackAPIVersion.VERSION2, client_id)
         self.__client.on_disconnect = self.__on_disconnect
 
         connected: bool = False
